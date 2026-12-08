@@ -4,10 +4,10 @@ from typing import Literal
 Mode_Type = Literal["PRE", "POST"]
 MODE: Mode_Type = "PRE"
 
-Function_Call_Type = Literal["malloc(", "realloc(", "free("]
-FUNCTION_CALLS: list[Function_Call_Type] = ["malloc(", "realloc(", "free("]
+Function_Call_Type = Literal["malloc(", "realloc(", "free(", "calloc("]
+FUNCTION_CALLS: list[Function_Call_Type] = ["malloc(", "realloc(", "free(", "calloc("]
 
-FILE_PATHS = ["./includes/malloc.h", "./src/malloc.c", "./src/realloc.c", "./src/free.c"]
+FILE_PATHS = ["./includes/malloc.h", "./src/malloc.c", "./src/realloc.c", "./src/free.c", "./src/calloc.c"]
 
 # returns tuple of function called and its index
 def hasFunctionCall(line: str, startIndex: int)-> tuple[int, Function_Call_Type] | None:

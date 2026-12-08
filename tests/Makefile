@@ -17,7 +17,7 @@ define end
 endef
 
 all: $(TEST_NAME)
-	# make tests
+	make tests
 
 $(TEST_NAME):
 	cd .. && python ./scripts/ft_prefix.py PRE

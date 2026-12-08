@@ -7,12 +7,12 @@ RED = "\033[31m";
 GREEN = "\033[32m";
 RESET = "\033[0m";
 
-LD_LIBRARY_PATH=".."
+LD_LIBRARY_PATH=str(Path(__file__).resolve().parents[2])  # repo root, absolute so it works from any cwd
 LD_PRELOAD="libft_malloc.so"
 
 def exec(cmd: str, custom: bool, path: str, valgrind: bool, killtime: int)-> str:
     preload = f"LD_LIBRARY_PATH={LD_LIBRARY_PATH} LD_PRELOAD={LD_PRELOAD}" if custom else ""
-    filepath = os.path.join(os.getcwd(), LD_LIBRARY_PATH, LD_PRELOAD)
+    filepath = os.path.join(LD_LIBRARY_PATH, LD_PRELOAD)
     if Path(filepath).is_symlink():
         print("libft_malloc.so path exists")
     else:
