@@ -9,35 +9,52 @@ inline size_t NewFreeChunkMinSize(const enum HEAP_TYPE heap_type) {
   return sizes[heap_type];
 }
 
-static inline void setFirstFreeChunk(t_heap *heap, t_free_chunk *new_free_chunk) { heap->first_free_chunk = new_free_chunk; }
+inline void unlinkFreeChunk(t_free_chunk *fc, t_heap *heap) {
+  if (fc->prev_free)
+    fc->prev_free->next_free = fc->next_free;
+  else
+    heap->first_free_chunk = fc->next_free;
+  if (fc->next_free)
+    fc->next_free->prev_free = fc->prev_free;
+}
 
-static inline void setFirstChunk(t_heap *g_global, t_chunk *curr_chunk) { g_global->first_chunk = (t_chunk *)curr_chunk; }
+// moves a free chunk header (regions may overlap), fixing every pointer to it
+inline void relocateFreeChunk(t_free_chunk *old_pos, t_free_chunk *new_pos, t_heap *heap) {
+  const t_free_chunk tmp = *old_pos;
+  *new_pos = tmp;
+  if (tmp.prev)
+    tmp.prev->next = (t_chunk *)new_pos;
+  if (tmp.next)
+    tmp.next->prev = (t_chunk *)new_pos;
+  if (tmp.prev_free)
+    tmp.prev_free->next_free = new_pos;
+  else
+    heap->first_free_chunk = new_pos;
+  if (tmp.next_free)
+    tmp.next_free->prev_free = new_pos;
+}
 
-inline static void addNewFreeChunk(const size_t new_payload_size, t_free_chunk *unfreeing, t_heap *heap, t_free_chunk *prev_free, t_free_chunk *next_free, const size_t extra_bytes) {
-  // new free chunk
-  t_free_chunk *new_free_chunk = (void *)(unfreeing) + T_CHUNK_SIZE + new_payload_size;
-  new_free_chunk->next = unfreeing->next;
-  new_free_chunk->prev = (void *)unfreeing;
-  new_free_chunk->payload_bytes = extra_bytes - T_CHUNK_SIZE;
-  new_free_chunk->is_free = true;
-  new_free_chunk->next_free = next_free;
-  new_free_chunk->prev_free = prev_free;
-  new_free_chunk->next_free = next_free;
-  new_free_chunk->heap = heap;
-  // curr chunk
+inline static void addNewFreeChunk(const size_t new_payload_size, t_free_chunk *unfreeing, t_heap *heap, const size_t extra_bytes) {
+  // the tail of unfreeing becomes a new free chunk that takes unfreeing's place in the free list
+  t_free_chunk *nf = (void *)(unfreeing) + T_CHUNK_SIZE + new_payload_size;
+  nf->next = unfreeing->next;
+  if (nf->next)
+    nf->next->prev = (t_chunk *)nf;
+  nf->prev = (t_chunk *)unfreeing;
+  unfreeing->next = (t_chunk *)nf;
+  nf->prev_free = unfreeing->prev_free;
+  nf->next_free = unfreeing->next_free;
+  if (nf->prev_free)
+    nf->prev_free->next_free = nf;
+  else
+    heap->first_free_chunk = nf;
+  if (nf->next_free)
+    nf->next_free->prev_free = nf;
+  nf->payload_bytes = extra_bytes - T_CHUNK_SIZE;
+  nf->is_free = true;
+  nf->heap = heap;
   unfreeing->payload_bytes -= extra_bytes;
-  unfreeing->next = (void *)new_free_chunk;
-
-  // relink  next_free chunk
-  if (next_free)
-    next_free->prev_free = new_free_chunk;
-  // relink  prev_free chunk
-  if (!heap->first_free_chunk || heap->first_free_chunk == unfreeing) {
-    setFirstFreeChunk(heap, new_free_chunk);
-  } else {
-    prev_free->next_free = new_free_chunk;
-  }
-  debugAddr("first_free_chunk addr: ", heap->first_free_chunk);
+  unfreeing->is_free = false;
 }
 
 // TODO check for heap metadata corruption
@@ -45,25 +62,14 @@ static t_chunk *unfreeChunk(const size_t bytesNeeded, t_free_chunk *unfreeing, t
   size_t new_payload_size = bytesNeeded < 16 ? 16 : bytesNeeded;
   const size_t extra_bytes = unfreeing->payload_bytes - new_payload_size;
   // if split_chunk is true we need to create new free chunk from the memory space that is left otherwise the chunk will be bigger than what has been requested
-  const bool split_chunk = extra_bytes >= NewFreeChunkMinSize(heap_type);
-  t_heap *first_heap = getHeapStart(heap_type);
-  unfreeing->is_free = false;
+  const bool split_chunk = unfreeing->payload_bytes >= new_payload_size && extra_bytes >= NewFreeChunkMinSize(heap_type);
   unfreeing->heap = heap;
-  t_free_chunk *prev_free = unfreeing->prev_free;
-  t_free_chunk *next_free = unfreeing->next_free;
   if (split_chunk) {
-    addNewFreeChunk(new_payload_size, unfreeing, heap, prev_free, next_free, extra_bytes);
+    addNewFreeChunk(new_payload_size, unfreeing, heap, extra_bytes);
   } else {
-    if (!prev_free) {
-      setFirstFreeChunk(heap, next_free);
-    } else {
-      prev_free->next_free = next_free;
-      if (next_free)
-        next_free->prev_free = prev_free;
-    }
+    unlinkFreeChunk(unfreeing, heap);
+    unfreeing->is_free = false;
   }
-  if (!unfreeing->prev || heap->first_chunk == NULL)
-    setFirstChunk(first_heap, (t_chunk *)unfreeing);
   return (t_chunk *)unfreeing;
 }
 
@@ -98,11 +104,11 @@ inline t_chunk *allocChunk(const size_t payloadSize) {
     if (!first_heap || !*first_heap)
       return debugError("get first heap returned null when newHeap succeeded"), NULL;
   }
-  t_chunk *new_chunk = findChunkInExistingHeaps(heap_type, *first_heap, payloadSize + T_CHUNK_SIZE);
+  t_chunk *new_chunk = findChunkInExistingHeaps(heap_type, *first_heap, payloadSize);
   if (!new_chunk) {
     if (!newHeap(heap_type, heapMinSize))
       return NULL;
-    new_chunk = findChunkInExistingHeaps(heap_type, *first_heap, payloadSize + T_CHUNK_SIZE);
+    new_chunk = findChunkInExistingHeaps(heap_type, *first_heap, payloadSize);
     if (!new_chunk)
       return debugError("Failed to allocatate chunk"), NULL;
   }

@@ -16,9 +16,11 @@ extern "C" {
 #define SECURE 0 // 0-1 if 1 then on free data will be zeroed
 
 #define PAGE_SIZE getpagesize()
-#define T_CHUNK_SIZE sizeof(t_chunk) // 40 bytes
+#define ALIGNMENT 16
+#define ALIGN(n) (((n) + ALIGNMENT - 1) & ~(size_t)(ALIGNMENT - 1))
+#define T_CHUNK_SIZE ALIGN(sizeof(t_chunk)) // 48 bytes, keeps payloads 16-aligned
 #define T_FREE_CHUNK_SIZE sizeof(t_free_chunk)
-#define T_HEAP_SIZE sizeof(t_heap)
+#define T_HEAP_SIZE ALIGN(sizeof(t_heap))
 #define TINY_HEAP_SIZE (PAGE_SIZE * 6)
 #define TINY_MAX_PAYLOAD 128
 // max number of chunks is TINY_HEAP_SIZE / (TINY_MAX_PAYLOAD +
@@ -67,7 +69,7 @@ typedef struct s_heap {
   t_heap *next;
   t_chunk *first_chunk;
   t_free_chunk *first_free_chunk;
-  size_t size;
+  size_t size; // TODO remove it
 } t_heap;
 
 typedef struct s_glob {
@@ -75,9 +77,6 @@ typedef struct s_glob {
   t_heap *tiny_first;
   t_heap *small_first;
   t_heap *large_first;
-  // t_heap *tiny_last;
-  // t_heap *small_last;
-  // t_heap *large_last;
   enum FUNCTION_CALLED function_called;
   pthread_mutex_t mutex;
 } t_glob;
@@ -95,6 +94,7 @@ extern t_glob g_global;
 void free(void *ptr);
 void *malloc(size_t size);
 void *realloc(void *ptr, size_t size);
+void *calloc(size_t nmemb, size_t size);
 void show_alloc_mem();
 void show_alloc_mem_ex();
 
@@ -114,6 +114,8 @@ void removeHeap(t_heap *heap);
 size_t NewFreeChunkMinSize(const enum HEAP_TYPE heap_type);
 t_chunk *allocChunk(const size_t bytesNeeded);
 void prependFreeChunk(t_free_chunk *new_free_chunk, t_heap *heap);
+void unlinkFreeChunk(t_free_chunk *fc, t_heap *heap);
+void relocateFreeChunk(t_free_chunk *old_pos, t_free_chunk *new_pos, t_heap *heap);
 
 // UTILS
 enum HEAP_TYPE getHeapType(const size_t bytesNeeded);

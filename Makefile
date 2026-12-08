@@ -6,7 +6,7 @@ NAME = libft_malloc_$(HOSTTYPE).so
 LIB_NAME = libft_malloc.so
 TEST_MODE = 0
 
-SRCS := src/free.c src/internal/chunks.c src/internal/debug.c src/internal/errors.c src/internal/heaps.c src/internal/libft.c src/internal/print.c src/internal/show_alloc.c src/internal/utils.c src/malloc.c src/realloc.c src/show_alloc_mem.c src/show_alloc_mem_ex.c
+SRCS := src/calloc.c src/free.c src/internal/chunks.c src/internal/debug.c src/internal/errors.c src/internal/heaps.c src/internal/libft.c src/internal/print.c src/internal/show_alloc.c src/internal/utils.c src/malloc.c src/realloc.c src/show_alloc_mem.c src/show_alloc_mem_ex.c
 SRC_DIR=src/
 OBJS = $(SRCS:.c=.o)
 RM = /usr/bin/rm -rf
@@ -44,6 +44,11 @@ fclean: clean
 
 re: fclean all
 
+T ?= 0
+42test: $(NAME)
+	$(CC) -g -I ./includes/ -o 42_eval_docs/test$(T) 42_eval_docs/test$(T).c -L. -lft_malloc
+	./42_eval_docs/run_linux.sh /usr/bin/time -v ./42_eval_docs/test$(T)
+
 42solo:
 	# gcc -o test5 ./malloc_docs/test5.c -L. -lft_malloc && ./malloc_docs/run_linux.sh ./test5
 	$(call 42testfunc,test2.c)
@@ -66,4 +71,4 @@ dev: $(NAME)
 tests: $(NAME) clean
 	$(MAKE) -C tests
 
-.PHONY: all clean fclean re update_source dev tests
+.PHONY: all clean fclean re 42test update_source dev tests

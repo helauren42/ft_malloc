@@ -5,33 +5,16 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-inline static bool mergeNext(t_free_chunk *new_free) {
-  t_free_chunk *next = (t_free_chunk *)new_free->next;
+// absorbs the next physical chunk if free. fc must be free.
+inline static void mergeNext(t_free_chunk *fc, t_heap *heap) {
+  t_free_chunk *next = (t_free_chunk *)fc->next;
   if (!next || !next->is_free)
-    return false;
-  debugVal("merging with next", "next->payload_bytes", next->payload_bytes);
-  new_free->payload_bytes += next->payload_bytes + T_CHUNK_SIZE;
-  new_free->next = next->next;
-  new_free->next_free = next->next_free;
-  if (next->next_free)
-    next->next_free->prev_free = new_free;
-  if (!next->prev_free) {
-    new_free->heap->first_free_chunk = new_free;
-  }
-  return true;
-}
-
-inline static t_free_chunk *mergePrev(t_free_chunk *new_free) {
-  t_free_chunk *prev_free = (t_free_chunk *)new_free->prev;
-  if (!prev_free || !prev_free->is_free)
-    return new_free;
-  debugInfo("merging with prev");
-  prev_free->payload_bytes = prev_free->payload_bytes + new_free->payload_bytes + T_CHUNK_SIZE;
-  if (!prev_free->prev_free)
-    new_free->heap->first_free_chunk = prev_free;
-  // relink prev_free to next in all chunks list
-  prev_free->next = new_free->next;
-  return (t_free_chunk *)prev_free;
+    return;
+  unlinkFreeChunk(next, heap);
+  fc->payload_bytes += next->payload_bytes + T_CHUNK_SIZE;
+  fc->next = next->next;
+  if (fc->next)
+    fc->next->prev = (t_chunk *)fc;
 }
 
 inline void prependFreeChunk(t_free_chunk *new_free_chunk, t_heap *heap) {
@@ -50,34 +33,31 @@ inline void prependFreeChunk(t_free_chunk *new_free_chunk, t_heap *heap) {
 void free(void *ptr) {
   if (!ptr)
     return;
+  pthread_mutex_lock(&g_global.mutex);
   g_global.function_called = FREE_FUNC;
   t_chunk *chunk = getHeaderAddr(ptr);
   if (chunk->is_free) {
+    pthread_mutex_unlock(&g_global.mutex);
     errorDoubleFree();
     return;
   }
-  pthread_mutex_lock(&g_global.mutex);
   t_heap *heap = chunk->heap;
-  debugAddr("start first_free_chunk addr: ", heap->first_free_chunk);
-  if (heap->first_chunk == NULL && (heap->next || heap->prev)) {
+  t_free_chunk *fc = (t_free_chunk *)chunk;
+  t_free_chunk *prev = (t_free_chunk *)chunk->prev;
+  fc->is_free = true;
+  if (prev && prev->is_free) {
+    // prev is already in the free list: grow it over this chunk
+    prev->payload_bytes += fc->payload_bytes + T_CHUNK_SIZE;
+    prev->next = fc->next;
+    if (prev->next)
+      prev->next->prev = (t_chunk *)prev;
+    fc = prev;
+  } else {
+    prependFreeChunk(fc, heap);
+  }
+  mergeNext(fc, heap);
+  // whole heap is free: give it back unless it is the last tiny/small heap
+  if (!fc->prev && !fc->next && (heap->heap_type == LARGE || heap->next || heap->prev))
     removeHeap(heap);
-    pthread_mutex_unlock(&g_global.mutex);
-    return;
-  }
-  chunk->is_free = true;
-  t_free_chunk *new_free = mergePrev((t_free_chunk *)chunk);
-  debugVal("1", "new_free->payload_bytes: ", new_free->payload_bytes);
-  // if merged than there is no need to preprend
-  const bool mergedNext = mergeNext(new_free);
-  debugVal("2", "new_free->payload_bytes: ", new_free->payload_bytes);
-  if ((uintptr_t)new_free != (uintptr_t)chunk || mergedNext) {
-    debugAddr("end first_free_chunk addr: ", heap->first_free_chunk);
-    pthread_mutex_unlock(&g_global.mutex);
-    return;
-  }
-  // the prev and next free chunk pointers are in the payload and will be overwritten so we can't use those to reinsert the chunk
-  prependFreeChunk(new_free, heap);
-  printFreeChunks(heap);
-  debugAddr("end first_free_chunk addr", heap->first_free_chunk);
   pthread_mutex_unlock(&g_global.mutex);
 }

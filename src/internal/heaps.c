@@ -54,13 +54,16 @@ inline static void initNewHeap(t_heap *new_heap, const enum HEAP_TYPE heap_type,
   new_heap->next = NULL;
   new_heap->prev = NULL; // prev is set inside appendNewHeap
   new_heap->first_free_chunk = (void *)new_heap + T_HEAP_SIZE;
-  new_heap->first_chunk = NULL;
+  new_heap->first_chunk = (t_chunk *)new_heap->first_free_chunk;
   new_heap->size = newHeapSize(heapMinSize, heap_type);
   // first_free_chunk
   t_free_chunk *first_free_chunk = new_heap->first_free_chunk;
   first_free_chunk->prev = NULL;
   first_free_chunk->next = NULL;
   first_free_chunk->is_free = true;
+  first_free_chunk->heap = new_heap;
+  first_free_chunk->next_free = NULL;
+  first_free_chunk->prev_free = NULL;
   // both
   switch (heap_type) {
   case TINY:
@@ -108,7 +111,7 @@ inline static void appendNewHeap(t_heap *new_heap, const enum HEAP_TYPE heap_typ
 inline t_heap *newHeap(const enum HEAP_TYPE heap_type, const size_t heapMinSize) {
   t_heap *new_heap;
   if (heap_type == LARGE) {
-    new_heap = mmap(NULL, heapMinSize, MMAP_PROT, MMAP_FLAGS, -1, 0);
+    new_heap = mmap(NULL, newHeapSize(heapMinSize, LARGE), MMAP_PROT, MMAP_FLAGS, -1, 0);
   } else {
     new_heap = newLimitedHeap(heap_type);
   }
@@ -123,6 +126,8 @@ inline void removeHeap(t_heap *heap) {
   debugInfo("REMOVING HEAP");
   t_heap *prev = heap->prev;
   t_heap *next = heap->next;
+  if (next)
+    next->prev = prev;
   if (prev) {
     prev->next = next;
   } else {
