@@ -1,35 +1,75 @@
 # ft_malloc
 
-Just building a custom malloc implementation to dive into the inner workings of malloc.
-This is still in development, this README is incomplete.
+A custom implementation of `malloc`, `free`, `realloc` and `calloc`, built on `mmap`/`munmap`, as a shared library that can replace the libc allocator with `LD_PRELOAD`.
+
+# Build
+
+```
+make                      # builds libft_malloc_$HOSTTYPE.so and the libft_malloc.so symlink
+HOSTTYPE=Testing make re  # HOSTTYPE defaults to `uname -m`_`uname -s`
+```
+
+Run any program with it:
+
+```
+LD_LIBRARY_PATH=. LD_PRELOAD=libft_malloc.so ./program
+```
+
+# Tests
+
+```
+make 42test T=0..5        # builds and runs 42_eval_docs/testT.c with /usr/bin/time -v (page reclaims)
+make tests                # valid, error and speed tests in tests/
+make -C tests system      # runs real programs under valgrind with and without the library
+```
+
+The test build temporarily renames `malloc`, `free`, `realloc` and `calloc` to `ft_*` with `scripts/ft_prefix.py PRE` and restores them with `POST`. If a test build is interrupted, run `python scripts/ft_prefix.py POST` to restore the sources.
 
 # Description
 
-**Heaps (t_heap)**: Manages large memory regions via mmap. Includes logic to munmap entire heap when they become unused.
+**Heaps (t_heap)**: Memory regions obtained with `mmap`. There are three heap types:
+- TINY: allocations up to 128 bytes, heaps of 6 pages
+- SMALL: allocations up to 1024 bytes, heaps of 26 pages
+- LARGE: anything bigger, one heap per allocation, sized to the request
 
-**Chunks (t_chunk)**: Inline headers that track allocation size and state.
+A heap is returned with `munmap` once it is entirely free, except the last TINY or SMALL heap, which is kept for reuse.
 
-**Intrusive Free List**: When a chunk is freed, the empty payload area is used to store navigation pointers without increasing metadata overhead.
+**Chunks (t_chunk)**: Inline headers placed right before each payload. They track the payload size, the free state, the owning heap and the neighbouring chunks (all chunks of a heap form a doubly linked list in address order).
+
+**Intrusive Free List**: When a chunk is freed, the empty payload area is used to store the `next_free`/`prev_free` pointers of the heap's free list, so free chunks need no extra metadata.
+
+**Alignment**: Every returned address is 16-byte aligned, as the x86-64 ABI requires (`alignof(max_align_t)`). The heap header and the chunk header are padded to 48 bytes and every requested size is rounded up to a multiple of 16, so every payload starts on a 16-byte boundary.
+
+## Malloc
+
+The requested size picks the heap type. The free lists of the heaps of that type are searched first fit; the chosen free chunk is split when the remaining space is large enough to hold a new free chunk, otherwise it is handed out whole. If no heap has room, a new heap is mapped.
 
 ## Free
 
-Everytime we free a chunk we either use the neighbouring free chunks that we defragment to make the freed memory available again or we prepend it to the free_chunks list if we could not insert it back through defragmentation.
-The free_chunks list is expected to be short in most common scenarios while the all chunks list is expected to be long and with every chunk one right after the other in memory, which is not the case of the free chunks they are not next to each other in the mapped ram space. Which is why we prepend them to the free_chunks list on free.
+When a chunk is freed it is merged with its neighbouring chunks if they are free. If the previous chunk is free, the freed chunk is absorbed into it, which is already in the free list; otherwise the freed chunk is prepended to the free list. Then the next chunk is absorbed if it is free.
+The free list is expected to be short in most common scenarios, while the all-chunks list is long, with every chunk right after the previous one in memory. Free chunks are not adjacent to each other, which is why they get their own list.
+
+## Realloc
+
+Shrinking keeps the same address and gives the freed tail to the next free chunk, or turns it into a new free chunk when it is large enough. Growing first tries to take the space from the next chunk if it is free; otherwise a new chunk is allocated, the data is copied and the old chunk is freed. If the new allocation fails, the original chunk is left untouched and `NULL` is returned.
+
+## Calloc
+
+`calloc` is not required by the subject but is implemented so that programs run with `LD_PRELOAD` never mix pointers from the libc heap with this allocator. It checks `nmemb * size` for overflow, then calls `malloc` and zeroes the memory.
 
 # Errors
 
-The following errors are being handled.
-
 #### mmap error
 
-If the system call function mmap fails, which usually happens when there is no physical memory left, malloc and realloc return null.
+If `mmap` fails, which usually happens when there is no memory left, `malloc`, `calloc` and `realloc` return `NULL`.
+
+#### double free
+
+Freeing a chunk that is already free writes `ERROR: free(): double free detected` to stderr and returns without touching the heap. Unlike glibc it does not abort, as the subject does not allow it.
 
 #### heap metadata corruption
 
-Heap metadata is the "header" information stored just before an allocated memory chunk that allows malloc and free to function correctly. When this metadata becomes inconsistent, it is typically because the user wrote data past the end of an allocated buffer, accidentally overwriting the management data of the next chunk.
-If this heap metadata corruption error occurs a SIGABRT signal is sent which will return the exit code 134.
-The function called's name (malloc, realloc, free) followed by this message will be output to stderr:
-`heap metadata corrupted`
+Not detected yet. An error function exists (`errorHeapMetadataCorruption`, which prints `<function>(): heap metadata corrupted` and aborts) but nothing calls it.
 
 # Notes on inner workings of Memory
 
@@ -84,5 +124,8 @@ og: https://www.yumpu.com/en/document/read/5857476/a-malloc-tutorial/7
 
 # PS
 
-If you want the lsp to function properly update the `directory` parameter inside the  `/home/henri/Projects/ft_malloc/compile_commands.json` to the absolute path of the root directory of the project on your machine.
+For the LSP to work, generate `compile_commands.json` with [bear](https://github.com/rizsotto/Bear):
 
+```
+bear -- make re
+```
