@@ -44,3 +44,5 @@ a.out
 structSizeBin
 expected_outputs.txt
 todo.txt
+
+compile_commands.json
